@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useLocation, useParams } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
@@ -9,7 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Copy, Users, Play, Loader2, Check, Wifi, WifiOff } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import type { Room, Player } from "@shared/schema";
+import type { Room, Player, WSMessage } from "@shared/schema";
 
 export default function Lobby() {
   const { code } = useParams<{ code: string }>();
@@ -27,19 +27,24 @@ export default function Lobby() {
     refetchInterval: 3000,
   });
 
-  const { isConnected, lastMessage, sendMessage } = useWebSocket(
+  const { isConnected, sendMessage, addMessageHandler } = useWebSocket(
     roomQuery.data?.room?.id || null,
     playerId
   );
 
-  useEffect(() => {
-    if (lastMessage?.type === "game_started") {
+  const handleMessage = useCallback((msg: WSMessage) => {
+    if (msg.type === "game_started") {
       setLocation(`/game/${code}?playerId=${playerId}${isHost ? "&host=true" : ""}`);
     }
-    if (lastMessage?.type === "player_joined" || lastMessage?.type === "player_left") {
+    if (msg.type === "player_joined" || msg.type === "player_left") {
       queryClient.invalidateQueries({ queryKey: ["/api/rooms", code] });
     }
-  }, [lastMessage, code, setLocation, playerId, isHost]);
+  }, [code, setLocation, playerId, isHost]);
+
+  useEffect(() => {
+    const cleanup = addMessageHandler(handleMessage);
+    return cleanup;
+  }, [addMessageHandler, handleMessage]);
 
   const handleCopyCode = async () => {
     if (!code) return;

@@ -45,6 +45,18 @@ QuizTug is a real-time classroom quiz game platform where two teams compete in a
 - Tables: rooms, questions, players
 - Game state managed in-memory via WebSocket
 
+## WebSocket Architecture
+- Hook uses callback-based `addMessageHandler` pattern (not `lastMessage` state) to prevent message loss during rapid state updates
+- Each message is dispatched synchronously to all registered handlers
+- Handlers are registered via `addMessageHandler()` which returns a cleanup function
+- Reconnection with proper cleanup of old connections and mounted guard
+
+## Game Engine
+- Server-side game engine tracks all timers (gameTimer, phaseTimeout, answerCountdown) with proper cleanup
+- `stopped` flag prevents callbacks from firing after game ends
+- `clearPhaseTimers()` called before every phase transition to prevent duplicate timers
+- Game state stored in-memory `gameStates` Map, persists until server restart
+
 ## Environment
 - `DATABASE_URL` - PostgreSQL connection string
 - `SESSION_SECRET` - Session encryption key

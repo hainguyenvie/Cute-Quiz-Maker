@@ -23,6 +23,10 @@ export default function Results() {
 
   const resultsQuery = useQuery<ResultsData>({
     queryKey: ["/api/rooms", code, "results"],
+    retry: 5,
+    retryDelay: 1000,
+    staleTime: 0,
+    refetchOnMount: true,
   });
 
   const handleExport = async () => {

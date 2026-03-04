@@ -6,11 +6,13 @@ export class GameEngine {
   private room: Room;
   private gameTimer: ReturnType<typeof setInterval> | null = null;
   private phaseTimeout: ReturnType<typeof setTimeout> | null = null;
+  private answerCountdown: ReturnType<typeof setInterval> | null = null;
   private onStateChange: (state: GameState) => void;
   private onQuestion: (question: Question) => void;
   private onAnswerResult: (result: { correct: boolean; team: string; correctAnswer: string }) => void;
   private onGameEnd: (state: GameState) => void;
   private answeredThisTurn = false;
+  private stopped = false;
 
   constructor(
     room: Room,
@@ -61,7 +63,9 @@ export class GameEngine {
   }
 
   start() {
+    this.stopped = false;
     this.gameTimer = setInterval(() => {
+      if (this.stopped) return;
       this.state.timeRemaining--;
       if (this.state.timeRemaining <= 0) {
         this.endGame();
@@ -74,16 +78,40 @@ export class GameEngine {
   }
 
   stop() {
-    if (this.gameTimer) clearInterval(this.gameTimer);
-    if (this.phaseTimeout) clearTimeout(this.phaseTimeout);
+    this.stopped = true;
+    if (this.gameTimer) {
+      clearInterval(this.gameTimer);
+      this.gameTimer = null;
+    }
+    if (this.phaseTimeout) {
+      clearTimeout(this.phaseTimeout);
+      this.phaseTimeout = null;
+    }
+    if (this.answerCountdown) {
+      clearInterval(this.answerCountdown);
+      this.answerCountdown = null;
+    }
+  }
+
+  private clearPhaseTimers() {
+    if (this.phaseTimeout) {
+      clearTimeout(this.phaseTimeout);
+      this.phaseTimeout = null;
+    }
+    if (this.answerCountdown) {
+      clearInterval(this.answerCountdown);
+      this.answerCountdown = null;
+    }
   }
 
   private showQuestion() {
+    if (this.stopped) return;
     if (this.state.currentQuestionIndex >= this.questions.length) {
       this.endGame();
       return;
     }
 
+    this.clearPhaseTimers();
     this.answeredThisTurn = false;
     this.state.phase = "SHOW_QUESTION";
     this.onStateChange(this.getState());
@@ -92,32 +120,44 @@ export class GameEngine {
     this.onQuestion(question);
 
     this.phaseTimeout = setTimeout(() => {
-      this.startAnswering();
+      if (!this.stopped) this.startAnswering();
     }, 1500);
   }
 
   private startAnswering() {
+    if (this.stopped) return;
+    this.clearPhaseTimers();
+
     this.state.phase = "ANSWERING";
     this.state.phaseTimer = this.room.answerWindow;
     this.onStateChange(this.getState());
 
-    const countdown = setInterval(() => {
-      if (this.state.phase !== "ANSWERING") {
-        clearInterval(countdown);
+    this.answerCountdown = setInterval(() => {
+      if (this.stopped || this.state.phase !== "ANSWERING") {
+        if (this.answerCountdown) {
+          clearInterval(this.answerCountdown);
+          this.answerCountdown = null;
+        }
         return;
       }
       this.state.phaseTimer--;
       this.onStateChange(this.getState());
       if (this.state.phaseTimer <= 0) {
-        clearInterval(countdown);
+        if (this.answerCountdown) {
+          clearInterval(this.answerCountdown);
+          this.answerCountdown = null;
+        }
         this.handleTimeout();
       }
     }, 1000);
   }
 
   private handleTimeout() {
+    if (this.stopped) return;
     if (this.answeredThisTurn) return;
     this.answeredThisTurn = true;
+
+    this.clearPhaseTimers();
 
     const question = this.questions[this.state.currentQuestionIndex];
     this.state.lastAnswer = {
@@ -138,18 +178,20 @@ export class GameEngine {
     this.onAnswerResult({ correct: false, team: this.state.activeTeam, correctAnswer: question.answer });
 
     this.phaseTimeout = setTimeout(() => {
-      this.applyStun();
+      if (!this.stopped) this.applyStun();
     }, 1500);
   }
 
   submitAnswer(playerId: string, team: "A" | "B", answer: string): boolean {
+    if (this.stopped) return false;
     if (this.state.phase !== "ANSWERING") return false;
     if (this.answeredThisTurn) return false;
     if (team !== this.state.activeTeam) return false;
 
     this.answeredThisTurn = true;
-    const question = this.questions[this.state.currentQuestionIndex];
+    this.clearPhaseTimers();
 
+    const question = this.questions[this.state.currentQuestionIndex];
     const isCorrect = answer.trim().toUpperCase() === question.answer.trim().toUpperCase();
 
     this.state.lastAnswer = {
@@ -184,7 +226,7 @@ export class GameEngine {
         this.state.phase = "RESOLVE";
         this.onStateChange(this.getState());
         this.onAnswerResult({ correct: true, team, correctAnswer: question.answer });
-        setTimeout(() => this.endGame(), 2000);
+        this.phaseTimeout = setTimeout(() => this.endGame(), 2000);
         return true;
       }
     } else {
@@ -203,6 +245,7 @@ export class GameEngine {
     this.onAnswerResult({ correct: isCorrect, team, correctAnswer: question.answer });
 
     this.phaseTimeout = setTimeout(() => {
+      if (this.stopped) return;
       if (isCorrect) {
         this.nextTurn();
       } else {
@@ -214,22 +257,26 @@ export class GameEngine {
   }
 
   private applyStun() {
+    if (this.stopped) return;
+    this.clearPhaseTimers();
     this.state.phase = "STUN";
     this.onStateChange(this.getState());
 
     this.phaseTimeout = setTimeout(() => {
-      this.nextTurn();
+      if (!this.stopped) this.nextTurn();
     }, this.room.stunDuration * 1000);
   }
 
   private nextTurn() {
+    if (this.stopped) return;
+    this.clearPhaseTimers();
     this.state.phase = "NEXT_TURN";
     this.state.activeTeam = this.state.activeTeam === "A" ? "B" : "A";
     this.state.currentQuestionIndex++;
     this.onStateChange(this.getState());
 
     this.phaseTimeout = setTimeout(() => {
-      this.showQuestion();
+      if (!this.stopped) this.showQuestion();
     }, 500);
   }
 

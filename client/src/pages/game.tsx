@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useLocation, useParams } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
@@ -10,14 +10,14 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
 import { Timer, Zap, CheckCircle2, XCircle, Pause, Wifi, WifiOff } from "lucide-react";
-import type { GameState, Question, Room, Player } from "@shared/schema";
+import type { GameState, Question, Room, Player, WSMessage } from "@shared/schema";
 
 export default function Game() {
   const { code } = useParams<{ code: string }>();
   const [, setLocation] = useLocation();
-  const params = new URLSearchParams(window.location.search);
-  const playerId = params.get("playerId");
-  const isHost = params.get("host") === "true";
+  const searchParams = new URLSearchParams(window.location.search);
+  const playerId = searchParams.get("playerId");
+  const isHost = searchParams.get("host") === "true";
 
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [currentQuestion, setCurrentQuestion] = useState<Question | null>(null);
@@ -26,13 +26,15 @@ export default function Game() {
   const [shortAnswer, setShortAnswer] = useState("");
   const [showResult, setShowResult] = useState(false);
   const [myTeam, setMyTeam] = useState<"A" | "B" | null>(null);
+  const redirectedRef = useRef(false);
+  const redirectTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
 
   const roomQuery = useQuery<{ room: Room; players: Player[] }>({
     queryKey: ["/api/rooms", code],
     enabled: !!code,
   });
 
-  const { isConnected, lastMessage, sendMessage } = useWebSocket(
+  const { isConnected, sendMessage, addMessageHandler } = useWebSocket(
     roomQuery.data?.room?.id || null,
     playerId
   );
@@ -44,15 +46,13 @@ export default function Game() {
     }
   }, [roomQuery.data, playerId]);
 
-  useEffect(() => {
-    if (!lastMessage) return;
-
-    switch (lastMessage.type) {
+  const handleMessage = useCallback((msg: WSMessage) => {
+    switch (msg.type) {
       case "game_state":
-        setGameState(lastMessage.payload);
+        setGameState(msg.payload);
         break;
       case "question":
-        setCurrentQuestion(lastMessage.payload);
+        setCurrentQuestion(msg.payload);
         setSelectedAnswer(null);
         setHasAnswered(false);
         setShortAnswer("");
@@ -62,13 +62,26 @@ export default function Game() {
         setShowResult(true);
         break;
       case "game_ended":
-        setGameState(lastMessage.payload);
-        setTimeout(() => {
-          setLocation(`/results/${code}?playerId=${playerId}${isHost ? "&host=true" : ""}`);
-        }, 3000);
+        setGameState(msg.payload);
+        if (!redirectedRef.current) {
+          redirectedRef.current = true;
+          redirectTimeoutRef.current = setTimeout(() => {
+            setLocation(`/results/${code}?playerId=${playerId}${isHost ? "&host=true" : ""}`);
+          }, 3000);
+        }
         break;
     }
-  }, [lastMessage, code, setLocation, playerId, isHost]);
+  }, [code, setLocation, playerId, isHost]);
+
+  useEffect(() => {
+    const cleanup = addMessageHandler(handleMessage);
+    return () => {
+      cleanup();
+      if (redirectTimeoutRef.current) {
+        clearTimeout(redirectTimeoutRef.current);
+      }
+    };
+  }, [addMessageHandler, handleMessage]);
 
   const handleAnswer = useCallback((answer: string) => {
     if (hasAnswered || !currentQuestion) return;
